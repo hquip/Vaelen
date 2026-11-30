@@ -40,16 +40,19 @@ func (a Activator) CommandMatches(tool, actual, expected string) bool {
 		if command == tool {
 			alias = ""
 		}
-		name, script := a.shimScript(tool, alias)
-		sameName := filepath.Base(actual) == name
-		if runtime.GOOS == "windows" {
-			sameName = strings.EqualFold(filepath.Base(actual), name)
+		for _, shim := range a.shimScripts(tool, alias) {
+			sameName := filepath.Base(actual) == shim.name
+			if runtime.GOOS == "windows" {
+				sameName = strings.EqualFold(filepath.Base(actual), shim.name)
+			}
+			if !sameName {
+				continue
+			}
+			data, err := config.ReadBounded(actual, 64<<10)
+			if err == nil && string(data) == shim.content {
+				return true
+			}
 		}
-		if !sameName {
-			continue
-		}
-		data, err := config.ReadBounded(actual, 64<<10)
-		return err == nil && string(data) == script
 	}
 	return false
 }

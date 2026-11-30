@@ -111,8 +111,11 @@ func DetectCommands() map[string][]string {
 // probes. In particular pip --version reports pip's version, not Python's.
 func ShimCommands(tool string) []string {
 	commands := DetectCommands()[tool]
-	if tool == "python" {
+	switch tool {
+	case "python":
 		commands = append(commands, "pip", "pip3")
+	case "node":
+		commands = append(commands, "npm", "npx")
 	}
 	return commands
 }
