@@ -6,8 +6,13 @@ set -euo pipefail
 case "$VSM_TEST_DATABASE_ENGINE" in
   postgres)
     sudo apt-get update -o Acquire::Retries=3
-    sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
-    export VSM_TEST_NATIVE_DATABASE_PATH=/usr/lib/postgresql/16
+    sudo apt-get install -y --no-install-recommends postgresql postgresql-client
+    postgres_major="$(LC_ALL=C apt-cache depends postgresql | awk '$1 == "Depends:" && $2 ~ /^postgresql-[0-9]+$/ { sub(/^postgresql-/, "", $2); print $2 }')"
+    if [[ ! "$postgres_major" =~ ^[0-9]+$ ]]; then
+      echo "Could not determine the PostgreSQL major version from the default package" >&2
+      exit 1
+    fi
+    export VSM_TEST_NATIVE_DATABASE_PATH="/usr/lib/postgresql/$postgres_major"
     ;;
   mysql)
     sudo apt-get update -o Acquire::Retries=3
