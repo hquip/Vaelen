@@ -346,16 +346,16 @@ _vsm_refresh
 }
 
 // PersistShimsPath 在 Windows 上把 shims 目录持久化写入「用户级 PATH」并广播变更：
-// 保留注册表原有字符串类型，写入后广播 WM_SETTINGCHANGE，
+// 保留注册表原有字符串类型；即使 PATH 已配置，显式激活也会广播 WM_SETTINGCHANGE。
 // 用户 PATH 不会覆盖排在前面的系统 PATH；Windows PowerShell 还需启动钩子。
 // 返回 "added" / "exists"。
 func PersistShimsPath(shimsDir string, operationIDs ...string) (status string, err error) {
-	return persistShimsPathAt(shimsDir, "Environment", operationIDs...)
+	return persistShimsPathAt(shimsDir, "Environment", true, operationIDs...)
 }
 
 // A separate registry location lets subprocess tests exercise persistence
 // without changing the user's actual PATH or broadcasting fixture paths.
-func persistShimsPathAt(shimsDir, registryKey string, operationIDs ...string) (status string, err error) {
+func persistShimsPathAt(shimsDir, registryKey string, broadcastUnchanged bool, operationIDs ...string) (status string, err error) {
 	operationID := logging.NewOperationID()
 	if len(operationIDs) > 0 && operationIDs[0] != "" {
 		operationID = operationIDs[0]
@@ -365,9 +365,35 @@ func persistShimsPathAt(shimsDir, registryKey string, operationIDs ...string) (s
 	if runtime.GOOS != "windows" {
 		return "", fmt.Errorf("PersistShimsPath 仅用于 Windows；其它平台见 PersistShellHook")
 	}
+	broadcast := ""
+	if registryKey == "Environment" {
+		broadcast = windowsEnvironmentBroadcast
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", shimsPathScript(shimsDir, registryKey, broadcastUnchanged, broadcast))
+	c.WaitDelay = time.Second
+	hideConsole(c)
+	out, err := c.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("写入用户 PATH 失败: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	status = strings.TrimSpace(string(out))
+	logging.Record("info", "activation", "user-path.result", logging.Fields{"operation_id": operationID, "status": status, "shims_dir": shimsDir, "process_path_changes": false})
+	return status, nil
+}
+
+const windowsEnvironmentBroadcast = `Add-Type -Namespace Vsm -Name EnvironmentBroadcast -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message, System.UIntPtr parameter, string name, uint flags, uint timeout, out System.UIntPtr result);
+'@
+$broadcastResult=[UIntPtr]::Zero
+[void][Vsm.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff,0x1a,[UIntPtr]::Zero,'Environment',2,2000,[ref]$broadcastResult)`
+
+func shimsPathScript(shimsDir, registryKey string, broadcastUnchanged bool, broadcast string) string {
 	// 前置到用户 PATH；系统 PATH 仍可能排在它前面。去重避免重复累积。
 	// 目录用单引号字面量，避免路径里的 $ 被 PowerShell 展开。
-	ps := fmt.Sprintf(`$ErrorActionPreference='Stop'
+	return fmt.Sprintf(`$ErrorActionPreference='Stop'
 $d=%s
 $expected=[IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($d.Trim('"'))).TrimEnd('\','/')
 $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(%s)
@@ -382,33 +408,16 @@ $parts=@($parts | Where-Object {
   catch { $true }
 })
 $next=(@($d)+$parts) -join ';'
-if ($next -ceq $p) { 'exists' }
-else {
+$changed=$next -cne $p
+if ($changed) {
   $key.SetValue('Path',$next,$kind)
   if ($key.GetValue('Path',$null,$options) -cne $next) { throw 'User PATH read-back mismatch' }
-  if (%s -eq 'Environment') {
-    Add-Type -Namespace Vsm -Name EnvironmentBroadcast -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
-public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message, System.UIntPtr parameter, string name, uint flags, uint timeout, out System.UIntPtr result);
-'@
-    $broadcastResult=[UIntPtr]::Zero
-    [void][Vsm.EnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff,0x1a,[UIntPtr]::Zero,'Environment',2,2000,[ref]$broadcastResult)
-  }
-  'added'
 }
-} finally { $key.Dispose() }`, quotePowerShell(shimsDir), quotePowerShell(registryKey), quotePowerShell(registryKey))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	c := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
-	c.WaitDelay = time.Second
-	hideConsole(c)
-	out, err := c.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("写入用户 PATH 失败: %v (%s)", err, strings.TrimSpace(string(out)))
-	}
-	status = strings.TrimSpace(string(out))
-	logging.Record("info", "activation", "user-path.result", logging.Fields{"operation_id": operationID, "status": status, "shims_dir": shimsDir, "process_path_changes": false})
-	return status, nil
+if ($changed -or $%t) {
+%s
+}
+if ($changed) { 'added' } else { 'exists' }
+} finally { $key.Dispose() }`, quotePowerShell(shimsDir), quotePowerShell(registryKey), broadcastUnchanged, broadcast)
 }
 
 // hookBlockBegin / hookBlockEnd 标记 vsm 写入 shell 配置文件的区块，保证幂等、可识别、可删除。
