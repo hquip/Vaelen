@@ -267,10 +267,16 @@ go build -tags production -ldflags "-H windowsgui" -o vsm-gui.exe ./gui
 # macOS（在 Mac 上，需 Xcode 命令行工具）
 CGO_ENABLED=1 go build -tags production -o vsm-gui ./gui
 
-# Linux（需 GTK3 + WebKit2GTK 开发库）
-sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
-CGO_ENABLED=1 go build -tags production -o vsm-gui ./gui
+# Linux（需 GTK3 + WebKit2GTK 4.1 开发库）
+sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+CGO_ENABLED=1 go build -tags production,webkit2_41 -o vsm-gui ./gui
 ```
+
+### Linux GUI
+
+使用 WebKit2GTK 4.1 构建的发行包 `vsm-gui-linux-amd64` 需要 4.1 运行库；Kali / Debian / Ubuntu 可用 `sudo apt-get install libwebkit2gtk-4.1-0` 安装。
+如果旧版二进制报缺少 `libwebkit2gtk-4.0.so.37`，请改用采用 4.1 的发行包，或按上面的命令重新构建；仅安装 4.1 不会修复旧版二进制。
+WebKitGTK 6.0 也不能代替 4.1 运行库。
 
 ### macOS GUI
 

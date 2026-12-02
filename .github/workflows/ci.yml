@@ -266,13 +266,13 @@ jobs:
         timeout-minutes: 10
         run: |
           sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.0-dev
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Test GUI backend
         shell: bash
         env:
           CGO_ENABLED: ${{ matrix.label == 'windows' && '0' || '1' }}
-        run: go test -tags production ./gui
+        run: go test -tags "production${{ matrix.label == 'linux' && ',webkit2_41' || '' }}" ./gui
 
       - name: Build GUI (windows, no CGO)
         if: matrix.label == 'windows'
@@ -315,4 +315,8 @@ jobs:
         if: matrix.label == 'linux'
         env:
           CGO_ENABLED: "1"
-        run: go build -tags production -ldflags "-s -w" -o vsm-gui ./gui
+        run: go build -tags production,webkit2_41 -ldflags "-s -w" -o vsm-gui ./gui
+
+      - name: Verify Linux GUI WebKit linkage
+        if: matrix.label == 'linux'
+        run: readelf -d vsm-gui | grep -F '[libwebkit2gtk-4.1.so.0]'
