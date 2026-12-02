@@ -267,27 +267,23 @@ func (a Activator) GenerateShims() error {
 				if command == tool {
 					continue
 				}
-				name := command
-				if runtime.GOOS == "windows" {
-					name += ".cmd"
-				}
-				file := filepath.Join(a.Paths.Shims(), name)
-				data, err := config.ReadBounded(file, 64<<10)
-				if err != nil && !os.IsNotExist(err) {
-					return err
-				}
-				if err == nil && strings.Contains(string(data), " exec "+tool+" -- ") {
-					if err := os.Remove(file); err != nil {
+				for _, shim := range a.shimScripts(tool, command) {
+					file := filepath.Join(a.Paths.Shims(), shim.name)
+					data, err := config.ReadBounded(file, 64<<10)
+					if err != nil && !os.IsNotExist(err) {
 						return err
+					}
+					if err == nil && strings.Contains(string(data), " exec "+tool+" -- ") {
+						if err := os.Remove(file); err != nil {
+							return err
+						}
 					}
 				}
 			}
-			name := tool
-			if runtime.GOOS == "windows" {
-				name += ".cmd"
-			}
-			if err := os.Remove(filepath.Join(a.Paths.Shims(), name)); err != nil && !os.IsNotExist(err) {
-				return err
+			for _, name := range ShimNames(tool) {
+				if err := os.Remove(filepath.Join(a.Paths.Shims(), name)); err != nil && !os.IsNotExist(err) {
+					return err
+				}
 			}
 			continue
 		}
@@ -337,21 +333,37 @@ func (a Activator) GenerateCLIShim() error {
 	}
 	// Keep vsm on the same dispatcher as language shims, including when the
 	// official download retains its vsm-windows-amd64.exe filename.
-	name, content := "vsm", a.shimPreamble()+"exec "+quotePOSIX(a.VsmExe)+" \"$@\"\n"
-	if runtime.GOOS == "windows" {
-		name = "vsm.cmd"
-		content = a.shimPreamble() + "\"" + quoteCmd(a.VsmExe) + "\" %*\r\n"
+	for _, shim := range a.cliShimScripts() {
+		if err := a.saveShim(shim.name, shim.content, 0o755); err != nil {
+			return err
+		}
 	}
-	return a.saveShim(name, content, 0o755)
+	return nil
+}
+
+func (a Activator) cliShimScripts() []shimFile {
+	posix := shimFile{"vsm", a.posixShimPreamble() + "exec " + quotePOSIX(shellPath(a.VsmExe)) + " \"$@\"\n"}
+	if runtime.GOOS != "windows" {
+		return []shimFile{posix}
+	}
+	return []shimFile{{"vsm.cmd", a.shimPreamble() + "\"" + quoteCmd(a.VsmExe) + "\" %*\r\n"}, posix}
 }
 
 func (a Activator) writeShim(tool string) error {
-	name, content := a.shimScript(tool, "")
-	return a.saveShim(name, content, 0o755)
+	for _, shim := range a.shimScripts(tool, "") {
+		if err := a.saveShim(shim.name, shim.content, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The same renderer is used when writing and recognizing an owned dispatcher.
 func (a Activator) shimScript(tool, command string) (name, content string) {
+	if runtime.GOOS != "windows" {
+		return a.posixShimScript(tool, command)
+	}
+	// .cmd 里 % 会被展开，路径中的 % 需写成 %%
 	vsm := a.VsmExe
 	if vsm == "" {
 		vsm = "vsm"
@@ -360,42 +372,92 @@ func (a Activator) shimScript(tool, command string) (name, content string) {
 	if command != "" {
 		name = command
 	}
-	if runtime.GOOS == "windows" {
-		// .cmd 里 % 会被展开，路径中的 % 需写成 %%
-		args := tool
-		if command != "" {
-			args += " -- " + command
-		}
-		return name + ".cmd", a.shimPreamble() + "\"" + quoteCmd(vsm) + "\" exec " + args + " %*\r\n"
+	args := tool
+	if command != "" {
+		args += " -- " + command
 	}
-	// 单引号字面量：路径里的 $、反引号、空格都不会被 shell 解释
+	return name + ".cmd", a.shimPreamble() + "\"" + quoteCmd(vsm) + "\" exec " + args + " %*\r\n"
+}
+
+// shimFile 是一个命令入口落盘后的一份文件。
+type shimFile struct {
+	name    string
+	content string
+}
+
+// shimScripts 返回一个命令入口在当前平台需要生成的全部文件。
+//
+// Windows 上 cmd / PowerShell 按 PATHEXT 查找，只认 <name>.cmd；而 Git Bash /
+// MSYS2 的 shell 完全不查 PATHEXT，裸命令名只会命中无扩展名的文件。只写 .cmd
+// 的话，vsm 选好的 node / go / python 在 Git Bash 里就是 command not found。
+func (a Activator) shimScripts(tool, command string) []shimFile {
+	name, content := a.shimScript(tool, command)
+	primary := shimFile{name, content}
+	if runtime.GOOS != "windows" {
+		return []shimFile{primary}
+	}
+	posixName, posix := a.posixShimScript(tool, command)
+	return []shimFile{primary, {posixName, posix}}
+}
+
+// posixShimScript 生成 /bin/sh 版入口：可执行文件路径转成 MSYS 形式，
+// VSM_HOME 保留 Windows 原样（子进程是原生 CLI，MSYS 不会转换它的环境变量）。
+func (a Activator) posixShimScript(tool, command string) (string, string) {
+	vsm := a.VsmExe
+	if vsm == "" {
+		vsm = "vsm"
+	}
+	name := tool
+	if command != "" {
+		name = command
+	}
 	args := tool
 	if command != "" {
 		args += " -- " + quotePOSIX(command)
 	}
-	return name, a.shimPreamble() + "exec " + quotePOSIX(vsm) + " exec " + args + " \"$@\"\n"
+	return name, a.posixShimPreamble() + "exec " + quotePOSIX(shellPath(vsm)) + " exec " + args + " \"$@\"\n"
+}
+
+func (a Activator) posixShimPreamble() string {
+	return "#!/bin/sh\nexport VSM_HOME=" + quotePOSIX(a.Paths.Root) + "\n"
+}
+
+// ShimNames 返回一个命令名在各平台对应的全部入口文件名。
+func ShimNames(name string) []string {
+	if runtime.GOOS == "windows" {
+		return []string{name + ".cmd", name}
+	}
+	return []string{name}
+}
+
+// NativeShimName 返回 shell 按 PATHEXT 查找时使用的那份入口文件名，
+// 即 Windows 上的 <name>.cmd、其它平台上的 <name>。
+func NativeShimName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".cmd"
+	}
+	return name
 }
 
 // Services are started explicitly through db; registering their programs must
 // not place an unconfigured proxy ahead of an existing system database client.
 func (a Activator) removeServiceShims(tool string) error {
 	names := append([]string{tool}, plugin.DetectCommands()[tool]...)
-	for _, name := range names {
-		if runtime.GOOS == "windows" {
-			name += ".cmd"
-		}
-		path := filepath.Join(a.Paths.Shims(), name)
-		data, err := config.ReadBounded(path, 64<<10)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		text := string(data)
-		if (strings.HasPrefix(text, "@echo off") || strings.HasPrefix(text, "#!/bin/sh")) && strings.Contains(text, " exec "+tool+" ") {
-			if err := os.Remove(path); err != nil {
+	for _, n := range names {
+		for _, name := range ShimNames(n) {
+			path := filepath.Join(a.Paths.Shims(), name)
+			data, err := config.ReadBounded(path, 64<<10)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
 				return err
+			}
+			text := string(data)
+			if (strings.HasPrefix(text, "@echo off") || strings.HasPrefix(text, "#!/bin/sh")) && strings.Contains(text, " exec "+tool+" ") {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -405,8 +467,12 @@ func (a Activator) writeCommandShim(tool, command string) error {
 	if err := validateComponent(command); err != nil {
 		return err
 	}
-	name, content := a.shimScript(tool, command)
-	return a.saveShim(name, content, 0o755)
+	for _, shim := range a.shimScripts(tool, command) {
+		if err := a.saveShim(shim.name, shim.content, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a Activator) shimPreamble() string {

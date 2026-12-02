@@ -82,9 +82,17 @@ func TestCommandSetupRegistersUnrenamedCLIWithoutLanguageActivation(t *testing.T
 			t.Fatalf("cmd /V:%s cannot run unqualified vsm: %v %s", mode, err, out)
 		}
 	}
+	// Registering the command writes only the vsm entry points: vsm.cmd for cmd /
+	// PowerShell, and the extension-less script for Git Bash (no PATHEXT lookup).
+	want := map[string]bool{"vsm": true, "vsm.cmd": true}
 	files, err := os.ReadDir(a.Paths.Shims())
-	if err != nil || len(files) != 1 || files[0].Name() != "vsm.cmd" {
+	if err != nil || len(files) != len(want) {
 		t.Fatalf("command setup generated language shims: %v %v", files, err)
+	}
+	for _, file := range files {
+		if !want[file.Name()] {
+			t.Fatalf("command setup generated language shims: %v %v", files, err)
+		}
 	}
 	if _, err := os.Stat(a.Paths.GlobalToolVersions()); !os.IsNotExist(err) {
 		t.Fatalf("command setup changed global language versions: %v", err)

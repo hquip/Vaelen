@@ -170,6 +170,7 @@ func (a *app) cmdDoctor(args []string) error {
 
 	// shim 完整性：已装工具是否都有 shim
 	shimMissing := []string{}
+	shimPOSIXMissing := []string{}
 	shimStale := []string{}
 	if toolsErr != nil {
 		add("error", "读取已安装列表失败", toolsErr.Error(), "检查 installs 目录权限")
@@ -178,22 +179,29 @@ func (a *app) cmdDoctor(args []string) error {
 			if _, ok := plugin.Get(tool); !ok {
 				continue
 			}
-			shim := filepath.Join(shimsDir, tool)
-			if !fileExists(shim) && !fileExists(shim+".cmd") {
+			if !fileExists(filepath.Join(shimsDir, core.NativeShimName(tool))) {
 				shimMissing = append(shimMissing, tool)
+				continue
+			}
+			// Windows 的 .cmd 只服务 cmd / PowerShell（它们按 PATHEXT 查找）；
+			// Git Bash / MSYS2 不查 PATHEXT，裸命令名需要无扩展名的那份入口。
+			if runtime.GOOS == "windows" && !fileExists(filepath.Join(shimsDir, tool)) {
+				shimPOSIXMissing = append(shimPOSIXMissing, tool)
 			}
 		}
 		// 反向：shim 指向的工具已经没有任何版本了
 		entries, _ := os.ReadDir(shimsDir)
+		seenStale := map[string]bool{}
 		for _, e := range entries {
 			name := strings.TrimSuffix(e.Name(), ".cmd")
-			if name == "vsm" {
+			if name == "vsm" || seenStale[name] {
 				continue
 			}
 			if _, ok := plugin.Get(name); !ok {
 				continue
 			}
 			if v, _ := a.reg.Installed(name); len(v) == 0 {
+				seenStale[name] = true
 				shimStale = append(shimStale, name)
 			}
 		}
@@ -201,10 +209,14 @@ func (a *app) cmdDoctor(args []string) error {
 	if len(shimMissing) > 0 {
 		add("warn", "部分已装工具缺少 shim", strings.Join(shimMissing, ", "), "运行 `vsm reshim`")
 	}
+	if len(shimPOSIXMissing) > 0 {
+		add("warn", "部分 shim 缺少 Git Bash / MSYS 入口", strings.Join(shimPOSIXMissing, ", "),
+			"运行 `vsm reshim` 重建命令入口，Git Bash 里才能按裸命令名找到这些工具")
+	}
 	if len(shimStale) > 0 {
 		add("warn", "存在指向空版本的残留 shim", strings.Join(shimStale, ", "), "运行 `vsm reshim` 清理")
 	}
-	if len(shimMissing) == 0 && len(shimStale) == 0 && toolsErr == nil {
+	if len(shimMissing) == 0 && len(shimPOSIXMissing) == 0 && len(shimStale) == 0 && toolsErr == nil {
 		add("ok", "shim 完整", fmt.Sprintf("%d 个工具", len(managed)), "")
 	}
 
