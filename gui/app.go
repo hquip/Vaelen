@@ -826,12 +826,13 @@ func (a *App) SetProxy(input string) (err error) {
 
 // PathInitResult 描述「激活 PATH」的结果。
 type PathInitResult struct {
-	Status     string                   `json:"status"` // added | exists
-	Target     string                   `json:"target"` // 写入位置：Windows 为「用户级 PATH」，其它平台为 shell 配置文件路径
-	Message    string                   `json:"message"`
-	Verified   bool                     `json:"verified"`
-	Check      *core.CmdActivationCheck `json:"check,omitempty"`
-	CurrentCmd string                   `json:"current_cmd,omitempty"`
+	Status           string                   `json:"status"` // added | exists
+	Target           string                   `json:"target"` // 写入位置：Windows 为「用户级 PATH」，其它平台为 shell 配置文件路径
+	Message          string                   `json:"message"`
+	ExternalAppsHint string                   `json:"external_apps_hint,omitempty"`
+	Verified         bool                     `json:"verified"`
+	Check            *core.CmdActivationCheck `json:"check,omitempty"`
+	CurrentCmd       string                   `json:"current_cmd,omitempty"`
 }
 
 func checkActivationCLI(path string) error {
@@ -920,7 +921,11 @@ func (a *App) PathInit() (result PathInitResult, err error) {
 		return result, nil
 	}
 	rc, st, err := core.PersistShellHook(core.DefaultShell(), core.VsmCommand(c.act.VsmExe))
-	return PathInitResult{Status: st, Target: rc, Message: "终端启动配置已保存", Verified: err == nil}, err
+	if err != nil {
+		return PathInitResult{}, err
+	}
+	return PathInitResult{Status: st, Target: rc, Message: "终端启动配置已保存", Verified: true,
+		ExternalAppsHint: "新的终端会加载此配置；从桌面启动的软件不会读取终端配置。若软件支持手动配置，请在新终端运行 vsm which <工具名>，将返回的完整路径填入软件设置。"}, nil
 }
 
 func activationResult(status, target string, check core.CmdActivationCheck, warnings []string) PathInitResult {
@@ -937,7 +942,8 @@ func activationResult(status, target string, check core.CmdActivationCheck, warn
 	if len(warnings) > 0 {
 		message += "\n" + strings.Join(warnings, "\n")
 	}
-	return PathInitResult{Status: status, Target: target, Message: message, Verified: check.Passed, Check: &check}
+	return PathInitResult{Status: status, Target: target, Message: message, Verified: check.Passed, Check: &check,
+		ExternalAppsHint: "请完全退出并重新打开需要查找工具的软件（包括其启动器）。若软件只识别 .exe，或 PATH 中仍优先命中系统版本，请将诊断详情中的「所选安装程序」完整路径填入软件设置，也可在新终端运行 vsm which <工具名> 获取。"}
 }
 
 // AdoptAll 纳管系统检测到的全部版本（跳过已纳管/已装），返回成功纳管数量。

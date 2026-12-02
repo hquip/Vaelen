@@ -44,7 +44,7 @@ func (a Activator) registerWindowsCommandAt(environmentKey, cmdKey string) (resu
 	if err := a.GenerateCLIShim(); err != nil {
 		return result, err
 	}
-	status, err := persistShimsPathAt(a.Paths.Shims(), environmentKey, a.TraceID)
+	status, err := persistShimsPathAt(a.Paths.Shims(), environmentKey, false, a.TraceID)
 	if err != nil {
 		return result, err
 	}

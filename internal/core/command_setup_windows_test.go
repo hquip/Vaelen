@@ -11,6 +11,32 @@ import (
 	"vsm/internal/buildinfo"
 )
 
+func TestExplicitPathActivationNotifiesWhenUserPathIsUnchanged(t *testing.T) {
+	key := `Software\VSM\Tests\` + filepath.Base(t.TempDir())
+	t.Cleanup(func() {
+		runRegistryScript(t, "[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("+quotePowerShell(key)+",$false)")
+	})
+	shims := filepath.Join(t.TempDir(), "shims & tools")
+	for _, tc := range []struct {
+		explicit bool
+		want     string
+	}{
+		{false, "notified\nadded"}, // Initial registration, with no existing Path value.
+		{false, "exists"},
+		{true, "notified\nexists"}, // The registry already has PATH but a launcher may be stale.
+	} {
+		script := shimsPathScript(shims, key, tc.explicit, "'notified'")
+		if got := strings.ReplaceAll(runRegistryScript(t, script), "\r\n", "\n"); got != tc.want {
+			t.Fatalf("explicit=%v: got %q, want %q", tc.explicit, got, tc.want)
+		}
+	}
+	runRegistryScript(t, "$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("+quotePowerShell(key)+",$true);$k.SetValue('Path',42,[Microsoft.Win32.RegistryValueKind]::DWord);$k.Dispose()")
+	script := "try { " + shimsPathScript(shims, key, true, "'notified'") + "\n } catch { $_.Exception.Message }"
+	if got := runRegistryScript(t, script); got != "User PATH is not a string; left unchanged" {
+		t.Fatalf("invalid PATH: got %q", got)
+	}
+}
+
 func TestCommandSetupRegistersUnrenamedCLIWithoutLanguageActivation(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "home & tools")
 	t.Setenv("VSM_HOME", root)

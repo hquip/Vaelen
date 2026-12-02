@@ -157,10 +157,10 @@ function showActivationReport(result, failure) {
   const message = failure
     ? "这次激活没有完成，请查看详情后重试。"
     : missingVersions ? "终端配置已保存，但当前安装目录没有匹配的版本；请恢复原目录或准备对应版本。" : result.message || "终端配置已保存。";
-  const diagnostic = ["VSM " + document.getElementById("appVersion").textContent, result.message || "", failure || "", result.target ? "配置位置：" + result.target : "", result.current_cmd ? "已有 cmd 加载命令：" + result.current_cmd : "", check?.pathext ? "命令扩展名：" + check.pathext : "", check?.cmd_modes?.length ? "已验证 cmd 延迟展开模式：" + check.cmd_modes.join(", ") : "",
+  const diagnostic = ["VSM " + document.getElementById("appVersion").textContent, result.message || "", result.external_apps_hint || "", failure || "", result.target ? "配置位置：" + result.target : "", result.current_cmd ? "已有 cmd 加载命令：" + result.current_cmd : "", check?.pathext ? "命令扩展名：" + check.pathext : "", check?.cmd_modes?.length ? "已验证 cmd 延迟展开模式：" + check.cmd_modes.join(", ") : "",
     ...(check?.tools || []).map(activationDiagnosticRow)].filter(Boolean).join("\n\n");
   pendingActivationDiagnostic = ok ? "" : diagnostic;
-  renderActivationReport(ok ? "终端启动配置已保存" : missingVersions ? "安装目录中缺少所需版本" : "版本切换仍需处理", message,
+  renderActivationReport(ok ? "终端启动配置已保存" : missingVersions ? "安装目录中缺少所需版本" : "版本切换仍需处理", [message, result.external_apps_hint].filter(Boolean).join("\n"),
     problems.map(row => displayName(row.tool) + "：" + row.error + "\n" + (row.action || "请查看诊断详情，确认所选程序是否可用。")), diagnostic, missingVersions ? "" : result.current_cmd);
 }
 function showGlobalSelectionReport(tool, version, status) {
